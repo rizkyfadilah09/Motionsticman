@@ -8,10 +8,12 @@ interface ExportModalProps {
   exportError: string;
   exportedUrl: string | null;
   exportedExt: string;
+  exportFormat: 'auto' | 'webm' | 'mp4';
   totalDuration: number;
   projectTitle: string;
   voicedCount: number;
   totalScenes: number;
+  onChangeFormat: (fmt: 'auto' | 'webm' | 'mp4') => void;
   onClose: () => void;
   onStartExport: () => void;
   onDownloadStill: () => void;
@@ -26,10 +28,12 @@ export function ExportModal({
   exportError,
   exportedUrl,
   exportedExt,
+  exportFormat,
   totalDuration,
   projectTitle,
   voicedCount,
   totalScenes,
+  onChangeFormat,
   onClose,
   onStartExport,
   onDownloadStill,
@@ -37,10 +41,11 @@ export function ExportModal({
 }: ExportModalProps) {
   if (!open) return null;
 
-  const safeFile = projectTitle
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'sticksains-video';
+  const safeFile =
+    projectTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'sticksains-video';
 
   return (
     <div
@@ -79,14 +84,30 @@ export function ExportModal({
 
         <div className="mt-5 flex flex-col gap-3">
           {!isExporting && !exportedUrl && (
-            <button
-              type="button"
-              onClick={onStartExport}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
-            >
-              <Film className="h-4 w-4" />
-              <span>Rekam & Buat File Video</span>
-            </button>
+            <>
+              <label className="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                <span>Format file video</span>
+                <select
+                  value={exportFormat}
+                  onChange={(e) =>
+                    onChangeFormat(e.target.value as 'auto' | 'webm' | 'mp4')
+                  }
+                  className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
+                >
+                  <option value="auto">Otomatis (Utamakan MP4 kompatibel HP)</option>
+                  <option value="mp4">MP4 (H.264 + AAC untuk Galeri/WhatsApp/TikTok)</option>
+                  <option value="webm">WebM (Paling stabil di Chrome & CapCut/VLC)</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={onStartExport}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
+              >
+                <Film className="h-4 w-4" />
+                <span>Rekam & Buat File Video</span>
+              </button>
+            </>
           )}
 
           {isExporting && (
@@ -110,8 +131,16 @@ export function ExportModal({
           {exportedUrl && !isExporting && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
               <p className="text-sm font-semibold text-emerald-900">
-                Video selesai direkam dan siap diunduh!
+                Video selesai direkam! Coba putar di bawah sebelum mengunduh:
               </p>
+              <div className="mt-3 flex justify-center">
+                <video
+                  controls
+                  playsInline
+                  src={exportedUrl}
+                  className="max-h-60 rounded-lg border border-emerald-200 bg-slate-900"
+                />
+              </div>
               <a
                 href={exportedUrl}
                 download={`${safeFile}.${exportedExt}`}
@@ -120,6 +149,9 @@ export function ExportModal({
                 <Download className="h-4 w-4" />
                 <span>Unduh Video (.{exportedExt})</span>
               </a>
+              <p className="mt-2 text-[11px] leading-snug text-emerald-900/80">
+                Tips: jika file .{exportedExt} gagal diputar di galeri bawaan HP, coba rekam ulang dengan pilihan format WebM atau putar memakai VLC / CapCut.
+              </p>
               <button
                 type="button"
                 onClick={onStartExport}

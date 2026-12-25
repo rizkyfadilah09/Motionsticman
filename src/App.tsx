@@ -113,7 +113,8 @@ export default function App() {
   const [exportStatus, setExportStatus] = useState('');
   const [exportError, setExportError] = useState('');
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
-  const [exportedExt, setExportedExt] = useState('webm');
+  const [exportedExt, setExportedExt] = useState('mp4');
+  const [exportFormat, setExportFormat] = useState<'auto' | 'webm' | 'mp4'>('auto');
 
   // Refs for smooth 60fps canvas animation + Web Audio engine
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -722,6 +723,7 @@ export default function App() {
     setExportProgress(0);
     setExportStatus('Menyiapkan perekam video 9:16...');
 
+    const audio = ensureAudio();
     try {
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = 720;
@@ -735,8 +737,23 @@ export default function App() {
       const octx = offscreen.getContext('2d');
       if (!octx) throw new Error('Canvas offscreen tidak tersedia.');
 
-      const audio = ensureAudio();
-      audio.ensureContext();
+      // Ensure fonts, custom illustrations, and Web Audio clock are fully ready BEFORE recording
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready.catch(() => {});
+      }
+      setExportStatus('Memuat ilustrasi kartun unik...');
+      await preloadSceneIllustrations(project.scenes);
+      await audio.resumeContext();
+      audio.startExportKeepAlive();
+
+      // Render frame 0 FIRST so captureStream starts with a valid keyframe (never blank!)
+      renderReelFrame(octx, project, spans, 0, {
+        showSafeArea: false,
+        speechLevel: 0,
+      });
+      ectx.clearRect(0, 0, exportCanvas.width, exportCanvas.height);
+      ectx.drawImage(offscreen, 0, 0, exportCanvas.width, exportCanvas.height);
+
       const videoStream = exportCanvas.captureStream(30);
       const audioStream = audio.getExportAudioStream();
       const combined = new MediaStream([
@@ -744,39 +761,64 @@ export default function App() {
         ...audioStream.getAudioTracks(),
       ]);
 
-      const mimeCandidates = [
-        { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
-        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+      // Use valid H.264 Level 3.1/4.0 profiles for 720x1280 (NOT Level 3.0 avc1.42E01E which breaks Android/Windows players!)
+      const mp4Candidates = [
+        { mime: 'video/mp4;codecs=avc1.4d002a,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4;codecs=avc1.42E01F,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4', ext: 'mp4' },
+      ];
+      const webmCandidates = [
         { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
         { mime: 'video/webm', ext: 'webm' },
       ];
+      const mimeCandidates =
+        exportFormat === 'webm'
+          ? [...webmCandidates, ...mp4Candidates]
+          : exportFormat === 'mp4'
+            ? [...mp4Candidates, ...webmCandidates]
+            : [...mp4Candidates, ...webmCandidates];
+
+      const isSupported = (m: string) =>
+        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m);
+
       const chosen =
-        mimeCandidates.find((c) => MediaRecorder.isTypeSupported(c.mime)) || {
+        mimeCandidates.find((c) => isSupported(c.mime)) || {
           mime: '',
           ext: 'webm',
         };
 
-      const recorder = chosen.mime
-        ? new MediaRecorder(combined, { mimeType: chosen.mime, videoBitsPerSecond: 4_000_000 })
-        : new MediaRecorder(combined);
+      const recorderOptions: MediaRecorderOptions = {
+        videoBitsPerSecond: 3_500_000,
+        audioBitsPerSecond: 128_000,
+      };
+      if (chosen.mime) {
+        recorderOptions.mimeType = chosen.mime;
+      }
 
+      const recorder = new MediaRecorder(combined, recorderOptions);
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
 
-      const stopped = new Promise<Blob>((resolve) => {
+      const stopped = new Promise<Blob>((resolve, reject) => {
+        recorder.onerror = () => {
+          reject(new Error('Perekam video mengalami gangguan di peramban ini.'));
+        };
         recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: chosen.mime || 'video/webm' }));
+          const rawMime = recorder.mimeType || chosen.mime || 'video/webm';
+          const cleanMime = rawMime.split(';')[0].trim().toLowerCase() || 'video/webm';
+          resolve(new Blob(chunks, { type: cleanMime }));
         };
       });
 
-      setExportStatus('Memuat ilustrasi kartun unik...');
-      await preloadSceneIllustrations(project.scenes);
-
       firedSfxKeysRef.current.clear();
       lastSceneIdxRef.current = -1;
-      recorder.start(250);
+
+      // Start recorder without ultra-tiny fragmentation timeslices so players get a clean contiguous header
+      recorder.start();
+      await new Promise((r) => window.setTimeout(r, 90));
       audio.startMusic();
       triggerContinuousVoiceFrom(0);
 
@@ -790,6 +832,13 @@ export default function App() {
         const tick = () => {
           const t = (performance.now() - startMs) / 1000;
           if (t >= totalDuration) {
+            // Draw final clean frame
+            renderReelFrame(octx, project, spans, Math.max(0, totalDuration - 0.01), {
+              showSafeArea: false,
+              speechLevel: 0,
+            });
+            ectx.clearRect(0, 0, exportCanvas.width, exportCanvas.height);
+            ectx.drawImage(offscreen, 0, 0, exportCanvas.width, exportCanvas.height);
             setExportProgress(100);
             resolve();
             return;
@@ -811,22 +860,40 @@ export default function App() {
           ectx.drawImage(offscreen, 0, 0, exportCanvas.width, exportCanvas.height);
 
           setExportProgress((t / Math.max(0.1, totalDuration)) * 100);
-          window.setTimeout(tick, 1000 / 30);
+          window.requestAnimationFrame(tick);
         };
-        tick();
+        window.requestAnimationFrame(tick);
       });
 
       audio.stopMusic();
       audio.stopVoice();
-      recorder.stop();
+      await new Promise((r) => window.setTimeout(r, 200));
+      if (recorder.state === 'recording') {
+        try {
+          recorder.requestData();
+        } catch {
+          // ignore if unsupported
+        }
+        await new Promise((r) => window.setTimeout(r, 120));
+        recorder.stop();
+      }
+      audio.stopExportKeepAlive();
+      videoStream.getTracks().forEach((tr) => tr.stop());
+
       const blob = await stopped;
+      if (blob.size < 2048) {
+        throw new Error('File video hasil rekaman kosong. Pastikan tab tetap terbuka dan coba format WebM.');
+      }
+
+      const finalExt = blob.type.includes('mp4') ? 'mp4' : 'webm';
       const url = URL.createObjectURL(blob);
-      setExportedExt(chosen.ext);
+      setExportedExt(finalExt);
       setExportedUrl(url);
       setExportStatus('Selesai!');
     } catch (err) {
-      audioRef.current?.stopMusic();
-      audioRef.current?.stopVoice();
+      audio.stopMusic();
+      audio.stopVoice();
+      audio.stopExportKeepAlive();
       setExportError(
         err instanceof Error ? err.message : 'Gagal merekam video di peramban ini.'
       );
@@ -1055,10 +1122,12 @@ export default function App() {
         exportError={exportError}
         exportedUrl={exportedUrl}
         exportedExt={exportedExt}
+        exportFormat={exportFormat}
         totalDuration={totalDuration}
         projectTitle={project.title || 'sticksains-video'}
         voicedCount={hasUploadedAudio ? spans.length : 0}
         totalScenes={spans.length}
+        onChangeFormat={setExportFormat}
         onClose={() => setExportOpen(false)}
         onStartExport={handleStartExport}
         onDownloadStill={handleDownloadStill}

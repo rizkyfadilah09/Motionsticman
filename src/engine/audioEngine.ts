@@ -72,6 +72,59 @@ export class StickAudioEngine {
     return this.ctx;
   }
 
+  async resumeContext(): Promise<AudioContext> {
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore if blocked by browser policy
+      }
+    }
+    return ctx;
+  }
+
+  private keepAliveOsc: OscillatorNode | null = null;
+  private keepAliveGain: GainNode | null = null;
+
+  startExportKeepAlive() {
+    const ctx = this.ensureContext();
+    this.stopExportKeepAlive();
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = 40;
+      gain.gain.value = 0.00001; // virtually silent so audio track clock stays alive
+      osc.connect(gain);
+      gain.connect(this.streamDest!);
+      osc.start();
+      this.keepAliveOsc = osc;
+      this.keepAliveGain = gain;
+    } catch {
+      // ignore
+    }
+  }
+
+  stopExportKeepAlive() {
+    if (this.keepAliveOsc) {
+      try {
+        this.keepAliveOsc.stop();
+        this.keepAliveOsc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.keepAliveOsc = null;
+    }
+    if (this.keepAliveGain) {
+      try {
+        this.keepAliveGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.keepAliveGain = null;
+    }
+  }
+
   getExportAudioStream(): MediaStream {
     this.ensureContext();
     return this.streamDest!.stream;
