@@ -1,0 +1,6 @@
+{
+  "name": "StickSains",
+  "description": "Studio pembuat video stickman edukasi sains ramah anak dengan cerita AI, pengisi suara otomatis, animasi ceria, dan efek suara kartun.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
